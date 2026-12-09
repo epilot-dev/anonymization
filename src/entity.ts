@@ -202,7 +202,7 @@ export const anonymizeEntity = <T extends EntityLike>(params: {
       continue;
     }
 
-    // Fields the schema does not define (e.g. `journey_data` captured by a journey) are
+    // Fields the schema does not define (e.g. custom keys captured by a journey) are
     // arbitrary JSON: apply the field-name heuristics of the non-schema mode as well. Only
     // when the schema is known, so a missing schema cannot turn every `name` into a pseudonym.
     result[key] =

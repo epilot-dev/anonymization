@@ -78,6 +78,11 @@ export const DEFAULT_PII_FIELDS: Record<string, AnonymizationStrategy> = {
   'message:text': 'redact',
   'message:html': 'redact',
   'thread:topic': 'redact',
+  // `journey_data` (capability, not a schema attribute) is the free-form answer payload captured
+  // by a journey: arbitrary keys and free text (names, unit/application numbers, …) that no
+  // field-name or value pattern can classify reliably. Default-deny every string leaf, on any
+  // schema and wherever an entity snapshot appears (responses, activity payloads / diffs)
+  '*:journey_data': 'redact',
   // computed titles of messages/threads are the subject/topic
   'message:_title': 'redact',
   'thread:_title': 'redact',

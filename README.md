@@ -203,7 +203,8 @@ counts as PII".
 | Activity `caller` (incl. nested `EpilotAuth` claims) | same rules as user-relation attributes |
 | Curated free-text (note/message content and titles, thread topic/title, opportunity description, …) | `[REDACTED]` |
 | File names (`file` `filename` / `_title`) | `value` pseudonym |
-| Entity fields not in the schema (e.g. `journey_data`) | field-name heuristics of `anonymizeUnknown` |
+| `journey_data` (free-form journey answers; any schema, incl. entity snapshots in activity payloads / diffs) | every string leaf `[REDACTED]`, keys kept |
+| Other entity fields not in the schema | field-name heuristics of `anonymizeUnknown` |
 | `data_classification: 'pii'` fields | pseudonym (single-line) / `[REDACTED]` (multiline) |
 | Computed titles built from personal data (`billing_account`, `calendar_event`, `contract`, `lead`, `request`, `ticket` `_title`) | `text` pseudonym |
 | Map links (Google, Apple, Bing, OpenStreetMap, short links) in unclassified fields | place → `street` pseudonym + postal code / city, place ids pseudonymized, coordinates rounded to ~1 km |
