@@ -18,6 +18,8 @@ Max Mustermann          -> person_4f2a9b1c
 max@web.de              -> 4f2a9b1c@anonymized.invalid
 +49 170 1234567         -> +0083920174
 DE89 3704 0044 ...      -> iban_7c01d2aa
+203.0.113.7             -> 240.98.2.16
+3fff::1                 -> 2001:db8::26dd:6f43
 Musterstr. 12b, 50667 Köln, DE
                         -> street_9e44aa01, 50667 Köln, DE
 1985-06-14 (birthdate)  -> 1985-01-01
@@ -112,7 +114,7 @@ const safeEvent = anonymizer.anonymizeUnknown(inboundWebhookEvent);
 // strict: additionally redact EVERY unrecognized string leaf (for long-retention logs)
 const safeAuditRecord = anonymizer.anonymizeUnknown(auditRecord, { strict: true });
 
-// lightest touch: only replace emails/phones/IBANs embedded in strings, idempotent
+// lightest touch: only replace emails/phones/IBANs/IPs embedded in strings, idempotent
 const safeLogLine = anonymizer.scrub(errorMessage);
 ```
 
@@ -157,6 +159,7 @@ Being upfront about what this package does **not** do is part of its job:
    fields are not fully masked in schema-aware mode (masking them all would destroy utility),
    but a catch-all pass scrubs identifiers embedded in kept string values (custom fields,
    computed titles, attribute types not special-cased): emails, phones, IBANs (country code, length and mod-97 checked),
+   IP addresses (IPv4 and IPv6, incl. URL hosts; ports and prefix lengths stay),
    German street addresses ("Hauptstraße 5", "Schiltacher Str. 33" — postal code and city stay),
    and PII inside URLs (components are decoded first; map links lose the place name, place ids
    and the precise position, coordinates are rounded to 2 decimals ≈ 1 km). Only the matched
@@ -173,7 +176,10 @@ Being upfront about what this package does **not** do is part of its job:
    email/phone/IBAN patterns. Phones match in international (`+49 …`, `0049 …`) and German/Austrian
    national format with a separator after the area code (`030 1234567`, `0221/123456`,
    `(0221) 123 456`); a national number written as one digit run (`0301234567`) is left alone so
-   ids and postal codes are not mangled. Novel field names or unusual formats can slip through — use
+   ids and postal codes are not mangled. IPv4 addresses match as four dotted octets without
+   leading zeros, so a four-part version written after a space ("Version 1.0.0.0") is
+   pseudonymized too, while one after a slash ("Chrome/120.0.0.0") is kept; loopback (`127.0.0.0/8`,
+   `::1`) and unspecified addresses stay. Novel field names or unusual formats can slip through — use
    `strict: true` where that is unacceptable.
 4. **Quasi-identifier re-identification.** Kept generalized values (postal code + city +
    birth year + consumption data) can, in small populations, narrow down individuals. If you
@@ -194,6 +200,7 @@ counts as PII".
 | Names (`first_name`, contact `_title`, …) | `person` pseudonym |
 | Company names, tax/registration ids | `company` / `value` pseudonym |
 | Emails, phones, IBANs (typed or by field name) | format-preserving pseudonyms |
+| IP addresses (`ip`, `ip_address`, `client_ip`, `x-forwarded-for`, …, and embedded anywhere) | deterministic address from a never-routed range: IPv4 → `240.0.0.0/4`, IPv6 → `2001:db8::/32` |
 | Addresses (`address`, `relation_address`) | keep postal code / city / country; pseudonymize street; drop the rest |
 | Birthdates, PII-flagged dates | truncate to year |
 | Payment items | pseudonymize IBAN/holder; keep bank name / BIC |
@@ -207,7 +214,7 @@ counts as PII".
 | `data_classification: 'pii'` fields | pseudonym (single-line) / `[REDACTED]` (multiline) |
 | Computed titles built from personal data (`billing_account`, `calendar_event`, `contract`, `lead`, `request`, `ticket` `_title`) | `text` pseudonym |
 | Map links (Google, Apple, Bing, OpenStreetMap, short links) in unclassified fields | place → `street` pseudonym + postal code / city, place ids pseudonymized, coordinates rounded to ~1 km |
-| Everything else | emails / phones / IBANs / street addresses embedded in strings (and URL components) are scrubbed, the rest is unchanged |
+| Everything else | emails / phones / IBANs / IP addresses / street addresses embedded in strings (and URL components) are scrubbed, the rest is unchanged |
 
 ## Development
 
