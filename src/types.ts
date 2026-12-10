@@ -21,6 +21,11 @@ export type AnonymizationStrategy =
   | 'phone'
   /** deterministic IBAN pseudonym, e.g. `iban_4f2a9b1c` */
   | 'iban'
+  /**
+   * deterministic IP pseudonym from a never-routed range, e.g. `203.0.113.7` -> `240.79.42.189`,
+   * `3fff::1` -> `2001:db8::4f2a:9b1c`; lists ("1.2.3.4, 5.6.7.8") keep their shape
+   */
+  | 'ip'
   /** deterministic generic value pseudonym (keeps identifiers joinable), e.g. `value_4f2a9b1c` */
   | 'value'
   /** deterministic text pseudonym (keeps list items distinguishable), e.g. `title_4f2a9b1c` */

@@ -1,8 +1,16 @@
 import { createHmac } from 'crypto';
+import { isIP } from 'net';
 
 import { PSEUDONYM_EMAIL_DOMAIN, REDACTED_PLACEHOLDER } from './defaults';
 import type { AnonymizerLogger } from './types';
-import { replaceIban, scrubStreets, scrubWithUrls, type ValueReplacers } from './value-detection';
+import {
+  isKeptIp,
+  replaceIban,
+  scrubIps,
+  scrubStreets,
+  scrubWithUrls,
+  type ValueReplacers,
+} from './value-detection';
 
 /**
  * Deterministic, one-way pseudonymization of PII values.
@@ -23,13 +31,19 @@ export type Pseudonymizer = {
   email: (value: string) => string;
   phone: (value: string) => string;
   iban: (value: string) => string;
+  /**
+   * IP addresses in a value (field strategy `ip`): each address becomes a deterministic one from a
+   * non-routable range (IPv4 `240.0.0.0/4`, IPv6 `2001:db8::/32`); a value holding no recognizable
+   * address is pseudonymized as a whole
+   */
+  ip: (value: string) => string;
   value: (value: string) => string;
   text: (value: string) => string;
   street: (value: string) => string;
   dateToYear: (value: string) => string;
   redact: (value?: unknown) => string;
   /**
-   * replaces emails / phone numbers / IBANs / street addresses embedded in free text, and the
+   * replaces emails / phone numbers / IBANs / IP addresses / street addresses embedded in free text, and the
    * place + precise position of map links (URL components are decoded first); idempotent
    */
   scrubText: (value: string) => string;
@@ -64,6 +78,7 @@ export const createPseudonymizer = (params: {
       email: redact,
       phone: redact,
       iban: redact,
+      ip: redact,
       value: redact,
       text: redact,
       street: redact,
@@ -71,7 +86,7 @@ export const createPseudonymizer = (params: {
       redact,
       // still scrub identifiers OUT of free text (replacing only the matched substrings),
       // rather than blanking the whole string — so the catch-all pass keeps non-PII text intact
-      scrubText: makeScrubText({ email: redact, iban: redact, phone: redact, street: redact, value: redact }),
+      scrubText: makeScrubText({ email: redact, iban: redact, phone: redact, ip: redact, street: redact, value: redact }),
     };
   }
 
@@ -88,6 +103,27 @@ export const createPseudonymizer = (params: {
   const iban = pseudonymize('iban', 'iban');
   const street = pseudonymize('street', 'street');
   const value = pseudonymize('value', 'value');
+  // an address from a range that is never routed, so a pseudonym can never hit a real host:
+  // IPv4 240.0.0.0/4 ("reserved for future use"), IPv6 2001:db8::/32 (documentation prefix).
+  // Both families share the hash kind, so equal inputs keep one pseudonym across fields.
+  const ip = (address: string) => {
+    const h = hash('ip', address);
+    if (isIP(address.trim()) === 6) {
+      return `2001:db8::${h.slice(0, 4)}:${h.slice(4, 8)}`;
+    }
+
+    return `240.${parseInt(h.slice(0, 2), 16)}.${parseInt(h.slice(2, 4), 16)}.${parseInt(h.slice(4, 6), 16)}`;
+  };
+  const ipField = (raw: string) => {
+    const trimmed = raw.trim();
+    if (isIP(trimmed)) {
+      return isKeptIp(trimmed) ? raw : ip(trimmed);
+    }
+    const scrubbed = scrubIps(raw, ip);
+
+    // "1.2.3.4, 5.6.7.8" (X-Forwarded-For) keeps its shape; anything unrecognizable is masked whole
+    return scrubbed.found ? scrubbed.value : value(raw);
+  };
 
   return {
     person: pseudonymize('person', 'person'),
@@ -95,6 +131,7 @@ export const createPseudonymizer = (params: {
     email,
     phone,
     iban,
+    ip: ipField,
     value,
     text: pseudonymize('text', 'title'),
     street,
@@ -104,7 +141,7 @@ export const createPseudonymizer = (params: {
       return Number.isFinite(year) ? `${year}-01-01` : REDACTED_PLACEHOLDER;
     },
     redact: () => REDACTED_PLACEHOLDER,
-    scrubText: makeScrubText({ email, iban, phone, street, value }),
+    scrubText: makeScrubText({ email, iban, phone, ip, street, value }),
   };
 };
 
@@ -140,7 +177,7 @@ const withUuidsKept = (value: string, scan: (masked: string) => string): string 
   return scan(masked).replace(KEPT_MARK, (mark) => kept[mark.charCodeAt(0) - KEPT_FIRST]);
 };
 
-/** Every detector needs an `@` (emails), a `/` (URLs) or a digit (IBANs, phones, house numbers) */
+/** Every detector needs an `@` (emails), a `/` (URLs) or a digit (IBANs, phones, house numbers, IPs) */
 const SCRUB_CANDIDATE = /[@/\d]/;
 
 /**
@@ -163,6 +200,11 @@ const makeScrubText = (replacers: ScrubReplacers) => {
     let result = hasAt
       ? value.replace(EMAIL_PATTERN, (match) => (match.endsWith(`@${PSEUDONYM_EMAIL_DOMAIN}`) ? match : email(match)))
       : value;
+    // IP addresses before the phone patterns; path segments are skipped like for phones
+    // (dotted version slugs such as "/releases/1.2.3.4" are far more common there)
+    if (context !== 'path') {
+      result = scrubIps(result, replacers.ip).value;
+    }
     if (hasNumber) {
       // IBAN and phone patterns are the ones that can match digit runs inside a UUID.
       result = withUuidsKept(result, (masked) => {

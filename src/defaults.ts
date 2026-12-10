@@ -62,6 +62,19 @@ export const DEFAULT_PII_FIELDS: Record<string, AnonymizationStrategy> = {
   '*:email': 'email',
   '*:phone': 'phone',
   '*:iban': 'iban',
+  // IP addresses (consent events, audit logs, journey submissions); embedded ones are also caught
+  // by the catch-all scrub, the field rule masks values it cannot parse as well
+  '*:ip': 'ip',
+  '*:ip_address': 'ip',
+  '*:ipaddress': 'ip',
+  '*:client_ip': 'ip',
+  '*:remote_ip': 'ip',
+  '*:remote_addr': 'ip',
+  '*:remote_address': 'ip',
+  '*:source_ip': 'ip',
+  '*:sourceip': 'ip',
+  '*:x-forwarded-for': 'ip',
+  '*:x_forwarded_for': 'ip',
   // contacts & accounts
   'contact:_title': 'person',
   'account:_title': 'company',
@@ -119,6 +132,9 @@ export const USER_FIELD_STRATEGY: Record<string, AnonymizationStrategy> = {
   given_name: 'person',
   family_name: 'person',
   phone: 'phone',
+  ip: 'ip',
+  ip_address: 'ip',
+  sourceip: 'ip',
   // identity claims of the caller's auth token (activity `caller.EpilotAuth`)
   username: 'email',
   'cognito:username': 'email',

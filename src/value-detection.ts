@@ -6,12 +6,15 @@
  * `link_gebaeudeansicht` attribute holding a Google Maps link to the customer's house.
  */
 
+import { isIP } from 'net';
+
 import { hasIbanCountryLength } from './iban-countries';
 
 /** Replacers for detected spans (the pseudonymizer's own, or the redactor without a secret) */
 export type ValueReplacers = {
   street: (value: string) => string;
   value: (value: string) => string;
+  ip: (value: string) => string;
 };
 
 /**
@@ -52,6 +55,80 @@ const ZIP_CITY_PATTERN = /\b\d{5}\s+\p{Lu}[\p{L}-]+(?:\s\p{Lu}[\p{L}-]+)?/u;
 
 export const scrubStreets = (value: string, replacers: ValueReplacers): string =>
   STREET_CANDIDATE.test(value) ? value.replace(STREET_PATTERN, (match) => replacers.street(match)) : value;
+
+// --- IP addresses ------------------------------------------------------------------------
+
+const OCTET = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
+
+/**
+ * A dotted-quad IPv4 address: "203.0.113.7", "10.0.0.1:8080", "192.168.1.7/24".
+ *
+ * - octets 0-255 without leading zeros, so amounts and dates ("1.000.000.000", "14.02.2025")
+ *   do not match
+ * - not part of a longer dotted number, a word or a version after a slash ("Chrome/120.0.0.0")
+ * - the port / prefix length after the address is kept
+ */
+export const IPV4_PATTERN = new RegExp(`(?<![\\w./-])${OCTET}(?:\\.${OCTET}){3}(?![\\w-]|\\.\\d)`, 'g');
+
+/**
+ * IPv6 candidates: a run of hex digits, colons (at least two) and dots (IPv4-mapped tail).
+ * Every candidate is confirmed with `net.isIP`, so clock times ("11:06:01"), MAC addresses and
+ * `Foo::bar` identifiers are left alone; a zone id ("fe80::1%eth0") is kept.
+ */
+const IPV6_CANDIDATE_PATTERN = /(?<![\w:.])[0-9a-f.]*:[0-9a-f.]*:[0-9a-f:.]*/gi;
+
+/** Necessary condition for IPV4_PATTERN / IPV6_CANDIDATE_PATTERN */
+export const IP_CANDIDATE = /\d\.\d{1,3}\.\d|[0-9a-f.]*:[0-9a-f.]*:/i;
+
+/**
+ * Addresses that identify no one and are kept: unspecified, loopback, and the ranges the
+ * pseudonyms are drawn from (240.0.0.0/4 is reserved and never routed, 2001:db8::/32 is the
+ * IPv6 documentation prefix) — which also keeps scrubbing idempotent.
+ */
+export const isKeptIp = (ip: string): boolean => {
+  const lower = ip.toLowerCase();
+  if (isIP(lower) === 6) {
+    return lower === '::' || lower === '::1' || /^2001:0?db8:/.test(lower);
+  }
+  const first = Number(lower.split('.')[0]);
+
+  return lower === '0.0.0.0' || first === 127 || first >= 240;
+};
+
+/** Pseudonym-shaped replacement of one IP, or the input when it is kept */
+const replaceIp = (ip: string, replace: (value: string) => string): string => (isKeptIp(ip) ? ip : replace(ip));
+
+/** Replace every IPv4 / IPv6 address embedded in a string; `found` reports whether any was seen */
+export const scrubIps = (
+  value: string,
+  replace: (value: string) => string,
+): { value: string; found: boolean } => {
+  if (!IP_CANDIDATE.test(value)) {
+    return { value, found: false };
+  }
+  let found = false;
+
+  const v6 = value.includes(':')
+    ? value.replace(IPV6_CANDIDATE_PATTERN, (match) => {
+        // a sentence may end right after the address ("… from 2001:db8::1.")
+        const candidate = isIP(match) === 6 ? match : match.replace(/[.:]+$/, '');
+        if (isIP(candidate) !== 6) {
+          return match;
+        }
+        found = true;
+
+        return replaceIp(candidate, replace) + match.slice(candidate.length);
+      })
+    : value;
+
+  const v4 = v6.replace(IPV4_PATTERN, (match) => {
+    found = true;
+
+    return replaceIp(match, replace);
+  });
+
+  return { value: v4, found };
+};
 
 // --- IBAN checksum -----------------------------------------------------------------------
 
@@ -246,6 +323,15 @@ const anonymizeGenericUrl = (raw: string, url: URL, scrub: PlainScrub, replacers
   if (url.username || url.password) {
     url.username = url.username ? replacers.value(safeDecode(url.username)) : '';
     url.password = '';
+    changed = true;
+  }
+
+  // "http://203.0.113.7/…", "http://[2001:db8::1]:8080/…"
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (isIP(host) && !isKeptIp(host)) {
+    const replacement = replacers.ip(host);
+    // the redactor's placeholder is no valid host, and the URL setter would silently ignore it
+    url.hostname = !isIP(replacement) ? 'redacted.invalid' : isIP(replacement) === 6 ? `[${replacement}]` : replacement;
     changed = true;
   }
 
